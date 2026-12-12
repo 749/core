@@ -518,8 +518,18 @@ function filter_gateway_states($gateways)
             /* collect "metered" gateways for all non-down status reports */
             if (!empty($status['monitor_killstates_priority'])) {
                 $metered_gws[$status['ipprotocol']][] = $status;
-            /* only consider currently affected gateways as priority candidates */
-            } elseif (in_array($status['name'], $gateways)) {
+            }
+            if (in_array($status['name'], $gateways)) {
+                /* A metered gateway can itself take over from a lower priority one.
+                 * Group alarms can also signal deterioration without a down status.
+                 * Only widen selection if every group considers this gateway usable.
+                 */
+                if (!empty($status['monitor_killstates_priority']) && $status['status'] !== 'none') {
+                    $groups ??= new \OPNsense\Routing\GatewayGroups();
+                    if ($groups->gatewayStateChange($status['name'], $status['status'], 'none')) {
+                        continue;
+                    }
+                }
                 $metered_found_prios[$status['ipprotocol']] = min($status['priority'], $metered_found_prios[$status['ipprotocol']]);
             }
         }

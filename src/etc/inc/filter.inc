@@ -502,6 +502,48 @@ function filter_configure_sync($verbose = false, $load_aliases = true, $affected
     service_log("done.\n", $verbose);
 }
 
+/* Recover only unambiguous addresses observed on the same device and family. */
+function filter_gateway_state_targets($status, $routers)
+{
+    $owners = [];
+    foreach ($status as $name => $report) {
+        $old = $routers[$name] ?? [];
+        $address = $report['gateway'];
+        if (
+            empty($address) && !empty($report['device']) &&
+            ($old[0] ?? null) === $report['device'] && ($old[1] ?? null) === $report['ipprotocol']
+        ) {
+            $address = $old[2];
+        }
+        /* pfctl compares the address bits. A former scope device may already be gone. */
+        $literal = explode('%', $address, 2)[0];
+        $flag = $report['ipprotocol'] === 'inet6' ? FILTER_FLAG_IPV6 : FILTER_FLAG_IPV4;
+        if (filter_var($literal, FILTER_VALIDATE_IP, $flag) !== false) {
+            $literal = inet_ntop(inet_pton($literal));
+            if ($literal !== '0.0.0.0' && $literal !== '::') {
+                $owners[$literal][] = $name;
+            }
+        }
+    }
+    foreach ($owners as $address => $names) {
+        if (count($names) === 1 && empty($status[$names[0]]['gateway'])) {
+            $status[$names[0]]['state_gateway'] = $address;
+        }
+    }
+    return $status;
+}
+
+function filter_kill_gateway_states($status, $reason)
+{
+    $address = $status['gateway'] ?: ($status['state_gateway'] ?? '');
+    if ($address === '') {
+        log_msg("No unique gateway address for state cleanup on {$status['name']}", LOG_WARNING);
+        return;
+    }
+    $uuid = trim(configdp_run('filter kill gateway_states', [$address], true));
+    log_msg("Killing states for {$reason} gateway {$status['name']} [$uuid]", LOG_NOTICE);
+}
+
 function filter_gateway_states($gateways)
 {
     $metered_found_prios = ['inet' => 256, 'inet6' => 256];
@@ -511,8 +553,7 @@ function filter_gateway_states($gateways)
         if (strpos($status['status'], 'down') !== false) {
             /* kill states for all down transitions including "force_down" */
             if (!empty($status['monitor_killstates']) && in_array($status['name'], $gateways)) {
-                $uuid = trim(configdp_run('filter kill gateway_states', [$status['gateway']], true));
-                log_msg("Killing states for unreachable gateway {$status['name']} [$uuid]", LOG_NOTICE);
+                filter_kill_gateway_states($status, 'unreachable');
             }
         } else {
             /* collect "metered" gateways for all non-down status reports */
@@ -529,8 +570,7 @@ function filter_gateway_states($gateways)
         /* kill states for "metered" gateways */
         foreach ($metered_gws[$ipproto] as $status) {
             if ($status['priority'] > $metered_found_prio) {
-                $uuid = trim(configdp_run('filter kill gateway_states', [$status['gateway']], true));
-                log_msg("Killing states for deferred gateway {$status['name']} [$uuid]", LOG_NOTICE);
+                filter_kill_gateway_states($status, 'deferred');
             }
         }
     }

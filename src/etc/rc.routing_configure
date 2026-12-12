@@ -47,8 +47,15 @@ if ($monitor_hook) {
     /* make a persistent copy of the current content before modifying dpinger in the hook */
     $monitor_file = tempnam('/tmp', 'monitor_status.');
     if ($monitor_file !== false) {
+        $status = return_gateways_status();
+        if (preg_match('/^gateway_alarm\.[a-zA-Z0-9]+$/D', $argv[3] ?? '')) {
+            $event = json_decode((string)@file_get_contents('/var/run/' . $argv[3]), true);
+            if (($event[0] ?? null) === $monitor_gws && is_array($event[1] ?? null)) {
+                $status = filter_gateway_state_targets($status, $event[1]);
+            }
+        }
         file_put_contents($monitor_file, json_encode(
-            return_gateways_status(),
+            $status,
             JSON_PRETTY_PRINT,
             JSON_UNESCAPED_UNICODE
         ));

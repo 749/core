@@ -53,10 +53,16 @@ $poll = 1; /* live poll interval */
 $wait = 10; /* startup and alarm delay */
 $cache_file = '/tmp/gateways.status';
 
+/* Remove event files left by a previous watcher which exited during dispatch. */
+foreach (glob('/var/run/gateway_alarm.*') as $snapshot) {
+    @unlink($snapshot);
+}
+
 /* clear stale file before continuing */
 @unlink($cache_file);
 
 $mode = [];
+$routers = [];
 $gwgroups = new \OPNsense\Routing\GatewayGroups();
 
 sleep($wait);
@@ -74,6 +80,7 @@ while (1) {
     $alarm_gateways = [];
 
     /* clear known gateways in first step to flush unknown in second step */
+    $routers = array_intersect_key($routers, $status);
     $cleanup = $mode;
     foreach ($status as $report) {
         unset($cleanup[$report['name']]);
@@ -85,6 +92,12 @@ while (1) {
     /* run main watcher pass */
     foreach ($status as $report) {
         $ralarm = false;
+        $name = $report['name'];
+        if (!empty($report['gateway'])) {
+            $routers[$name] = [$report['device'], $report['ipprotocol'], $report['gateway']];
+        } elseif (isset($routers[$name]) && $routers[$name][0] !== $report['device']) {
+            unset($routers[$name]);
+        }
 
         if ($report['loss'] == '~') {
             /* wait for valid data before triggering an alarm */
@@ -145,7 +158,22 @@ while (1) {
     }
 
     if (count($alarm_gateways) && $action != null) {
-        configdp_run($action, [implode(',', $alarm_gateways)]);
+        /* Keep the selector observed before lease loss private to this alarm. */
+        $params = [implode(',', $alarm_gateways)];
+        $snapshot = $action === 'interface routes alarm' && $routers ? tempnam('/var/run', 'gateway_alarm.') : false;
+        try {
+            if (
+                $snapshot !== false &&
+                file_put_contents($snapshot, json_encode([$alarm_gateways, $routers])) !== false
+            ) {
+                $params[] = basename($snapshot);
+            }
+            configdp_run($action, $params);
+        } finally {
+            if ($snapshot !== false) {
+                @unlink($snapshot);
+            }
+        }
     }
 
     sleep(count($alarm_gateways) ? $wait : $poll);

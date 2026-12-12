@@ -323,6 +323,7 @@ class StaticRoute
                 'status' => !empty($gwitem['force_down']) ? 'force_down' : $gwstatus,
                 /* grab the runtime monitor from the instance if available */
                 'monitor' => !empty($gwitem['monitor']) ? $gwitem['monitor'] : '~',
+                'device' => $gwitem['if'] ?? '',
                 'gateway' => $gwitem['gateway'] ?? '',
                 'monitor_killstates' => $gwitem['monitor_killstates'] ?? '0',
                 'monitor_killstates_priority' => $gwitem['monitor_killstates_priority'] ?? '0',
